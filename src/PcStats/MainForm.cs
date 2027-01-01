@@ -249,12 +249,7 @@ internal sealed class MainForm : Form
             foreach (var area in _dashboard.DialAreas) Invalidate(ToClient(area));
         }
         _frames.Interval = moving ? 15 : 33;
-        if (!moving && !sweeping)
-        {
-            // One last full frame so everything is left exactly in place.
-            Invalidate();
-            _frames.Stop();
-        }
+        if (!moving && !sweeping) _frames.Stop();
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
@@ -302,8 +297,10 @@ internal sealed class MainForm : Form
             if (_exiting || IsDisposed) return;
             _dashboard.Add(snapshot);
             UpdateScrollSize();
+            // Small changes land in this one redraw; only a big jump starts the animation.
+            var sweeping = _dashboard.Sweep(SystemInformation.UIEffectsEnabled ? 0.033f : 1);
             Invalidate();
-            StartAnimating();
+            if (sweeping) StartAnimating();
         }
         catch (Exception ex)
         {

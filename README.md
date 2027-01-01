@@ -23,7 +23,7 @@ between full and half width. **Settings → Reset box positions** puts everythin
 Click **Settings**, right-click the window, or right-click the tray icon.
 
 - **Show usage history graphs:** adds a graph of the last few minutes under the dials.
-- **Smooth dial movement:** dials sweep to new values. Turn off to use a little less CPU.
+- **Smooth dial movement:** dials sweep to new values when they jump. Turn off to use a little less CPU.
 - **Layout:** Auto (one column when the window is narrow or tall), or always one or two columns.
 - **Theme:** Dark, Black, Slate or Light.
 - **Accent colour:** preset colours or any custom one.

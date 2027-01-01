@@ -46,6 +46,7 @@ internal sealed class Dashboard : IDisposable
     private bool _history, _smooth = true;
     // The value each dial is showing, on its way to the latest reading.
     private readonly Dictionary<string, float> _dials = [];
+    private readonly HashSet<string> _sweeping = [];
     private readonly List<RectangleF> _dialAreas = [];
     private readonly Dictionary<(int, bool), Font> _sized = [];
 
@@ -539,8 +540,11 @@ internal sealed class Dashboard : IDisposable
         {
             if (reading is not { } goal) continue;
             var now = _dials.GetValueOrDefault(key);
-            // Close enough is not worth another frame.
-            now = !_smooth || Math.Abs(goal - now) < 0.6f ? goal : now + (goal - now) * part;
+            // Small wobbles are shown at once: a sweep is only worth its frames for a real jump.
+            var gap = Math.Abs(goal - now);
+            if (_smooth && gap >= (_sweeping.Contains(key) ? 1 : 4)) _sweeping.Add(key);
+            else _sweeping.Remove(key);
+            now = _sweeping.Contains(key) ? now + (goal - now) * part : goal;
             if (now != goal) busy = true;
             _dials[key] = now;
         }
