@@ -26,6 +26,7 @@ internal sealed class Dashboard : IDisposable
     private Color[] _accents = Theme.GetAccents("Multicolour", "");
 
     public int RefreshSeconds { get; set; } = 2;
+    private string _layout = "Auto";
     public RectangleF SettingsButton { get; private set; }
     private RectangleF _cpuChart, _gpuChart, _memoryChart;
     // Height added to each processor and graphics graph, and the height of the memory graph.
@@ -39,6 +40,7 @@ internal sealed class Dashboard : IDisposable
         _theme = Theme.Get(settings.Theme);
         _accents = Theme.GetAccents(settings.Accent, settings.CustomAccent);
         RefreshSeconds = settings.RefreshSeconds;
+        _layout = settings.Layout;
     }
 
     public void Add(Snapshot data)
@@ -63,9 +65,11 @@ internal sealed class Dashboard : IDisposable
     public (float Zoom, float Width, float Height) Fit(float windowWidth, float windowHeight)
     {
         var tall = windowHeight > windowWidth * 1.3f;
-        var zoom = Math.Clamp(Math.Min(windowWidth / (tall ? 560 : 980), windowHeight / (tall ? 1000 : 700)), 1, 2.5f);
+        _wide = _layout == "Two columns" || _layout != "One column" && !tall && windowWidth >= 736;
+        var zoom = Math.Clamp(Math.Min(windowWidth / (_wide ? 980 : 560), windowHeight / (_wide ? 700 : 1000)), 1, 2.5f);
+        // Two columns chosen for a narrow window: shrink rather than squash them.
+        if (_wide) zoom = Math.Min(zoom, windowWidth / 760);
         var width = windowWidth / zoom;
-        _wide = !tall && width >= 736;
 
         _stretch = _memoryGraph = 0;
         var spare = windowHeight / zoom - Height;
@@ -172,10 +176,10 @@ internal sealed class Dashboard : IDisposable
         }
     }
 
-    public static void SaveSample(string path, string theme, string accent, int width, int height)
+    public static void SaveSample(string path, string theme, string accent, int width, int height, string layout)
     {
         using var dashboard = new Dashboard();
-        dashboard.Apply(new Settings { Theme = theme, Accent = accent });
+        dashboard.Apply(new Settings { Theme = theme, Accent = accent, Layout = layout });
         const double gb = 1024.0 * 1024 * 1024;
         for (var i = 0; i < Samples; i++)
         {
@@ -248,6 +252,7 @@ internal sealed class Dashboard : IDisposable
             chart.Bottom - Math.Clamp(value, 0, 100) * chart.Height / 100);
 
         using var pen = new Pen(accent, 2) { LineJoin = LineJoin.Round };
+        using var area = new SolidBrush(Color.FromArgb(70, accent));
         var run = new List<PointF>();
         for (var i = 0; i <= values.Length; i++)
         {
@@ -256,7 +261,12 @@ internal sealed class Dashboard : IDisposable
                 run.Add(Point(i, value));
                 continue;
             }
-            if (run.Count > 1) g.DrawLines(pen, run.ToArray());
+            if (run.Count > 1)
+            {
+                // Filled down to the baseline, so a tall graph reads as a chart and not a stray line.
+                g.FillPolygon(area, [new PointF(run[0].X, chart.Bottom), .. run, new PointF(run[^1].X, chart.Bottom)]);
+                g.DrawLines(pen, run.ToArray());
+            }
             run.Clear();
         }
 

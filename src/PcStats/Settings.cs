@@ -7,6 +7,7 @@ internal sealed class Settings
     public string Theme { get; set; } = "Dark";
     public string Accent { get; set; } = "Multicolour";
     public string CustomAccent { get; set; } = "#338ced";
+    public string Layout { get; set; } = "Auto";
     public int Opacity { get; set; } = 100;
     public int RefreshSeconds { get; set; } = 2;
     public bool AlwaysOnTop { get; set; }

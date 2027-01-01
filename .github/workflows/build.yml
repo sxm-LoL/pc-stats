@@ -71,6 +71,18 @@ jobs:
           Start-Sleep 10
           if (Test-Path "$dir\PcStats.exe") { throw 'Files left behind' }
           if (Get-ScheduledTask -TaskName "PC Stats" -ErrorAction SilentlyContinue) { throw 'Startup task left behind' }
+      # TEMPORARY
+      - name: Draw sample screens
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots | Out-Null
+          # Window width and height. "portrait" matches a 4K screen stood upright.
+          foreach ($s in @('wide|980|720|Auto', 'portrait|732|2480|Auto', 'portraitTwo|732|1300|Two columns', 'landscape4k|1920|1030|Auto', 'small|420|720|Auto')) {
+            $name, $width, $height, $layout = $s -split '\|'
+            $p = Start-Process dist/PcStats.exe -ArgumentList '--screenshot', "shots/$name.png", 'Dark', 'Multicolour', $width, $height, "`"$layout`"" -PassThru
+            if (-not $p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw "Could not draw $name" }
+            "SHOT $name $([Convert]::ToBase64String([IO.File]::ReadAllBytes("shots/$name.png")))"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: PcStats-Setup
@@ -79,7 +91,7 @@ jobs:
   release:
     needs: windows
     # Installed copies update to the newest release, so only the main branch publishes one.
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref_name == github.event.repository.default_branch && !contains(github.event.head_commit.message, '[no release]')
     runs-on: ubuntu-latest
     permissions:
       contents: write

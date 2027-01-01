@@ -227,7 +227,11 @@ internal sealed class MainForm : Form
         Opacity = _settings.Opacity / 100.0;
         TopMost = _settings.AlwaysOnTop;
         _timer.Interval = _settings.RefreshSeconds * 1000;
-        if (IsHandleCreated) ApplyTitleBar();
+        if (IsHandleCreated)
+        {
+            ApplyTitleBar();
+            UpdateScrollSize();
+        }
         Invalidate();
     }
 
@@ -255,6 +259,10 @@ internal sealed class MainForm : Form
         {
             Checked = _settings.Accent == "Custom",
         });
+
+        var layouts = Submenu("Layout");
+        foreach (var name in new[] { "Auto", "One column", "Two columns" })
+            Check(layouts, name, _settings.Layout == name, () => _settings.Layout = name);
 
         var opacity = Submenu("Transparency");
         foreach (var percent in new[] { 100, 90, 80, 70, 60, 50 })

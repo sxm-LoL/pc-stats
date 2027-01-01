@@ -17,6 +17,7 @@ To remove it, use **Settings → Apps → Installed apps**.
 
 Click **Settings**, right-click the window, or right-click the tray icon.
 
+- **Layout:** Auto (one column when the window is narrow or tall), or always one or two columns.
 - **Theme:** Dark, Black, Slate or Light.
 - **Accent colour:** preset colours or any custom one.
 - **Transparency:** 10% to 50% see-through.
