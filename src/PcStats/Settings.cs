@@ -10,6 +10,8 @@ internal sealed class Settings
     public string Layout { get; set; } = "Auto";
     public string[]? CardOrder { get; set; }
     public string[]? FullWidth { get; set; }
+    public bool ShowHistory { get; set; }
+    public bool SmoothDials { get; set; } = true;
     public int Opacity { get; set; } = 100;
     public int RefreshSeconds { get; set; } = 2;
     public bool AlwaysOnTop { get; set; }

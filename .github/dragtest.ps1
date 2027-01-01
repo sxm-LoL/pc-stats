@@ -34,8 +34,8 @@ function Shot($name) {
   "SHOT $name $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\$name.png")))"
 }
 # Drag the processor box (left) onto the graphics box (right).
-At 120 70; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
-foreach ($i in 1..20) { At (120 + $i * 28) (70 + $i * 8); Start-Sleep -Milliseconds 20 }
+At 120 150; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
+foreach ($i in 1..20) { At (120 + $i * 28) (150 + $i * 2); Start-Sleep -Milliseconds 20 }
 Start-Sleep -Milliseconds 40
 Shot 'dragging'
 Start-Sleep 1

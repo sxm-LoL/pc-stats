@@ -238,9 +238,23 @@ internal sealed class MainForm : Form
         }
 
         // Respects the Windows setting that turns animations off.
-        var moving = _dashboard.Step(seconds, SystemInformation.UIEffectsEnabled);
-        Invalidate();
-        if (!moving && !_dashboard.Dragging) _frames.Stop();
+        var animate = SystemInformation.UIEffectsEnabled;
+        var moving = _dashboard.Step(seconds, animate) || _dashboard.Dragging;
+        var sweeping = _dashboard.Sweep(animate ? seconds : 1);
+
+        // Moving boxes need the whole window redrawn; sweeping dials only their own patches.
+        if (moving) Invalidate();
+        else
+        {
+            foreach (var area in _dashboard.DialAreas) Invalidate(ToClient(area));
+        }
+        _frames.Interval = moving ? 15 : 33;
+        if (!moving && !sweeping)
+        {
+            // One last full frame so everything is left exactly in place.
+            Invalidate();
+            _frames.Stop();
+        }
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
@@ -254,6 +268,10 @@ internal sealed class MainForm : Form
     {
         return new PointF((p.X - AutoScrollPosition.X) / Scaling, (p.Y - AutoScrollPosition.Y) / Scaling);
     }
+
+    private Rectangle ToClient(RectangleF area) => Rectangle.Ceiling(new RectangleF(
+        area.X * Scaling + AutoScrollPosition.X, area.Y * Scaling + AutoScrollPosition.Y,
+        area.Width * Scaling, area.Height * Scaling));
 
     private void SetHover((int, int) hover)
     {
@@ -285,6 +303,7 @@ internal sealed class MainForm : Form
             _dashboard.Add(snapshot);
             UpdateScrollSize();
             Invalidate();
+            StartAnimating();
         }
         catch (Exception ex)
         {
@@ -318,6 +337,7 @@ internal sealed class MainForm : Form
         {
             ApplyTitleBar();
             UpdateScrollSize();
+            StartAnimating();
         }
         Invalidate();
     }
@@ -365,6 +385,8 @@ internal sealed class MainForm : Form
         foreach (var name in new[] { "Auto", "One column", "Two columns" })
             Check(layouts, name, _settings.Layout == name, () => _settings.Layout = name);
 
+        Toggle("Show usage history graphs", _settings.ShowHistory, v => _settings.ShowHistory = v);
+        Toggle("Smooth dial movement", _settings.SmoothDials, v => _settings.SmoothDials = v);
         _menu.Items.Add("Reset box positions", null, (_, _) => Change(() =>
         {
             _settings.CardOrder = null;

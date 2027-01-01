@@ -10,14 +10,12 @@ internal enum Card { Processor, Graphics, Memory, Storage }
 internal sealed class Dashboard : IDisposable
 {
     public const int Samples = 60;
-    private const float Pad = 16, ChipHeight = 264, MemoryHeight = 128, HintHeight = 60;
-    // Card height taken up by everything other than its graph.
-    private const float ChipChrome = 196, MemoryChrome = 152;
+    private const float Pad = 16, ChipHeight = 264, MemoryHeight = 216, HistoryHeight = 100, HintHeight = 60;
     private static readonly Color Good = Color.FromArgb(0x0a, 0xac, 0x23);
     private static readonly Color Warn = Color.FromArgb(0xf2, 0xa6, 0x00);
     private static readonly Color Bad = Color.FromArgb(0xeb, 0x62, 0x63);
 
-    private readonly Font _small = Font(11), _body = Font(13), _title = Font(15, true), _big = Font(40, true), _unit = Font(18);
+    private readonly Font _small = Font(11), _body = Font(13), _title = Font(15, true);
     private readonly StringFormat _format = new(StringFormat.GenericTypographic)
     {
         Trimming = StringTrimming.EllipsisCharacter,
@@ -45,6 +43,12 @@ internal sealed class Dashboard : IDisposable
     private PointF _pointer, _grab;
     private bool _moving;
 
+    private bool _history, _smooth = true;
+    // The value each dial is showing, on its way to the latest reading.
+    private readonly Dictionary<string, float> _dials = [];
+    private readonly List<RectangleF> _dialAreas = [];
+    private readonly Dictionary<(int, bool), Font> _sized = [];
+
     public Color Page => _theme.Page;
 
     public void Apply(Settings settings)
@@ -53,6 +57,8 @@ internal sealed class Dashboard : IDisposable
         _accents = Theme.GetAccents(settings.Accent, settings.CustomAccent);
         RefreshSeconds = settings.RefreshSeconds;
         _layout = settings.Layout;
+        _history = settings.ShowHistory;
+        _smooth = settings.SmoothDials;
 
         _order.Clear();
         foreach (var name in settings.CardOrder ?? [])
@@ -74,6 +80,7 @@ internal sealed class Dashboard : IDisposable
         Push(_cpuHistory, data.Cpu?.Load);
         Push(_memoryHistory, data.Memory.TotalBytes > 0 ? (float)(data.Memory.UsedBytes / data.Memory.TotalBytes * 100) : null);
         Push(_gpuHistory, data.Gpu?.Load);
+        if (!_smooth) Settle();
     }
 
     public void ClearHistory()
@@ -115,9 +122,6 @@ internal sealed class Dashboard : IDisposable
         var spare = Math.Max(height - top - heights.Sum() - rows.Count * Pad, 0);
 
         var growing = rows.Select((row, i) => (row, i)).Where(r => r.row.Any(c => c != Card.Storage)).ToList();
-        // A memory graph on its own row needs room before it is worth showing.
-        if (growing.Count > 1 && spare / growing.Count < 100)
-            growing.RemoveAll(r => r.row is [Card.Memory]);
         foreach (var (_, i) in growing)
             heights[i] += spare / growing.Count;
 
@@ -135,9 +139,9 @@ internal sealed class Dashboard : IDisposable
 
     private float BaseHeight(Card card) => card switch
     {
-        Card.Memory => MemoryHeight,
         Card.Storage => StorageHeight,
-        _ => ChipHeight,
+        Card.Memory => MemoryHeight + (_history ? HistoryHeight : 0),
+        _ => ChipHeight + (_history ? HistoryHeight : 0),
     };
 
     private void Place(Card card, RectangleF area)
@@ -276,6 +280,7 @@ internal sealed class Dashboard : IDisposable
         }
 
         _cpuChart = _gpuChart = _memoryChart = RectangleF.Empty;
+        _dialAreas.Clear();
         foreach (var card in _order)
         {
             if (card != _dragged) DrawCard(g, card, _shown[card], hover);
@@ -303,10 +308,10 @@ internal sealed class Dashboard : IDisposable
         switch (card)
         {
             case Card.Processor:
-                _cpuChart = Chip(g, area, "Processor", _data?.Cpu, _cpuHistory, _accents[0], hover.Chart == 1 ? hover.Sample : -1);
+                _cpuChart = Chip(g, area, "Processor", "cpu", _data?.Cpu, _cpuHistory, _accents[0], hover.Chart == 1 ? hover.Sample : -1);
                 break;
             case Card.Graphics:
-                _gpuChart = Chip(g, area, "Graphics", _data?.Gpu, _gpuHistory, _accents[1], hover.Chart == 2 ? hover.Sample : -1);
+                _gpuChart = Chip(g, area, "Graphics", "gpu", _data?.Gpu, _gpuHistory, _accents[1], hover.Chart == 2 ? hover.Sample : -1);
                 break;
             case Card.Memory:
                 DrawMemory(g, area, hover.Chart == 3 ? hover.Sample : -1);
@@ -318,18 +323,19 @@ internal sealed class Dashboard : IDisposable
         g.Restore(state);
     }
 
-    private void DrawMemory(Graphics g, RectangleF memory, int hover)
+    private void DrawMemory(Graphics g, RectangleF card, int hover)
     {
-        Header(g, memory, "Memory", _accents[2],
+        Header(g, card, "Memory", _accents[2],
             _data is null ? "" : $"{Size(_data.Memory.UsedBytes)} of {Size(_data.Memory.TotalBytes)} used");
-        var used = _data is { Memory.TotalBytes: > 0 } ? (float)(_data.Memory.UsedBytes / _data.Memory.TotalBytes * 100) : (float?)null;
-        Number(g, used, "%", memory.X + 20, memory.Y + 44);
-        Bar(g, memory.X + 20, memory.Y + 102, memory.Width - 40, used, _accents[2]);
-
-        if (memory.Height - MemoryChrome < 60) return;
-        Text(g, $"Memory, last {Span} (0–100%)", _small, _theme.Muted, memory.X + 20, memory.Y + 122);
-        _memoryChart = new RectangleF(memory.X + 20, memory.Y + 142, memory.Width - 40, memory.Height - MemoryChrome);
-        Graph(g, _memoryChart, _memoryHistory, _accents[2], hover);
+        var body = new RectangleF(card.X + 20, card.Y + 46, card.Width - 40, card.Height - 58);
+        if (_history)
+        {
+            body.Height -= ChartBlock(card, MemoryHeight);
+            _memoryChart = History(g, card, body.Bottom, $"Memory, last {Span} (0–100%)", _memoryHistory, _accents[2], hover);
+        }
+        var size = Math.Min(body.Width, body.Height);
+        Dial(g, new RectangleF(body.X + (body.Width - size) / 2, body.Y + (body.Height - size) / 2, size, size),
+            "ram", MemoryPercent, "%", "In use", _accents[2], "");
     }
 
     private void DrawStorage(Graphics g, RectangleF storage)
@@ -368,6 +374,7 @@ internal sealed class Dashboard : IDisposable
                 [new Drive("C:", "Windows", 612 * gb, 931 * gb), new Drive("D:", "Games", 1790 * gb, 1863 * gb)],
                 false));
         }
+        dashboard.Settle();
         var fit = dashboard.Fit(width, height);
         using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bitmap);
@@ -379,7 +386,7 @@ internal sealed class Dashboard : IDisposable
 
     public void Dispose()
     {
-        foreach (var item in new IDisposable[] { _small, _body, _title, _big, _unit, _format })
+        foreach (var item in new IDisposable[] { _small, _body, _title, _format }.Concat(_sized.Values))
             item.Dispose();
     }
 
@@ -389,30 +396,160 @@ internal sealed class Dashboard : IDisposable
     private static int Sample(RectangleF chart, float x) =>
         (int)Math.Clamp(Math.Round((x - chart.X) / chart.Width * (Samples - 1)), 0, Samples - 1);
 
-    private RectangleF Chip(Graphics g, RectangleF card, string title, Chip? chip, Queue<float?> history, Color accent, int hover)
+    // A temperature dial and a usage dial side by side. A tall, narrow card instead
+    // gives the temperature one large dial, with usage as a bar underneath.
+    private RectangleF Chip(Graphics g, RectangleF card, string title, string key, Chip? chip, Queue<float?> history, Color accent, int hover)
     {
         Header(g, card, title, accent, chip?.Name ?? (_data is null ? "Detecting…" : "Not detected"));
 
-        var column = (card.Width - 56) / 2;
-        float x = card.X + 20, right = x + column + 16, y = card.Y + 46;
-        Text(g, "Usage", _small, _theme.Muted, x, y);
-        Number(g, chip?.Load, "%", x, y + 16);
-        Bar(g, x, y + 74, column, chip?.Load, accent);
+        var body = new RectangleF(card.X + 20, card.Y + 46, card.Width - 40, card.Height - 58);
+        var chart = RectangleF.Empty;
+        if (_history)
+        {
+            body.Height -= ChartBlock(card, ChipHeight);
+            chart = History(g, card, body.Bottom, $"Usage, last {Span} (0–100%)", history, accent, hover);
+        }
 
         var temp = chip?.Temp;
         var (color, icon, word) =
             temp is null ? (_theme.Muted, "", "No reading") :
             temp >= 85 ? (Bad, "▲", "Hot") :
             temp >= 70 ? (Warn, "◆", "Warm") : (Good, "●", "Normal");
-        Text(g, "Temperature", _small, _theme.Muted, right, y);
-        Number(g, temp, "°C", right, y + 16);
-        Bar(g, right, y + 74, column, temp, color);
-        Status(g, right, y + 88, icon, color, word);
+        var status = icon.Length > 0 ? $"{icon} {word}" : word;
 
-        Text(g, $"Usage, last {Span} (0–100%)", _small, _theme.Muted, x, y + 112);
-        var chart = new RectangleF(x, y + 132, card.Width - 40, Math.Max(card.Height - ChipChrome, 1));
+        var pair = Math.Min((body.Width - 16) / 2, body.Height);
+        var single = Math.Min(body.Width, body.Height - 48);
+        if (single > pair * 1.35f)
+        {
+            var top = body.Y + (body.Height - single - 48) / 2;
+            Dial(g, new RectangleF(body.X + (body.Width - single) / 2, top, single, single),
+                key + "Temp", temp, "°C", "Temperature", color, status);
+            var y = top + single + 8;
+            var load = Shown(key + "Load", chip?.Load);
+            Text(g, "Usage", _body, _theme.Muted, body.X, y);
+            var value = load is null ? "–" : $"{load:0}%";
+            Text(g, value, _title, _theme.Text, body.Right - Width(g, value, _title), y - 2);
+            var bar = new RectangleF(body.X, y + 24, body.Width, 8);
+            Bar(g, bar.X, bar.Y, bar.Width, load, accent);
+            _dialAreas.Add(new RectangleF(body.X, y - 4, body.Width, 40));
+        }
+        else
+        {
+            var left = body.X + (body.Width - 2 * pair - 16) / 2;
+            var top = body.Y + (body.Height - pair) / 2;
+            Dial(g, new RectangleF(left, top, pair, pair), key + "Temp", temp, "°C", "Temperature", color, status);
+            Dial(g, new RectangleF(left + pair + 16, top, pair, pair), key + "Load", chip?.Load, "%", "Usage", accent, "");
+        }
+        return chart;
+    }
+
+    // A three-quarter ring that fills with the value, with the number large in the middle.
+    private void Dial(Graphics g, RectangleF area, string key, float? reading, string unit, string label, Color color, string status)
+    {
+        var size = area.Width;
+        if (size < 40) return;
+        _dialAreas.Add(area);
+        var value = Shown(key, reading);
+
+        var thickness = size * 0.085f;
+        var ring = RectangleF.Inflate(area, -thickness, -thickness);
+        const float start = 135, sweep = 270;
+        using (var track = RoundPen(_theme.Line, thickness))
+            g.DrawArc(track, ring, start, sweep);
+
+        var filled = sweep * Math.Clamp(value ?? 0, 0, 100) / 100;
+        if (filled > 0.5f)
+        {
+            // A soft glow under the arc.
+            using var glow = RoundPen(Color.FromArgb(45, color), thickness * 1.7f);
+            using var arc = RoundPen(color, thickness);
+            g.DrawArc(glow, ring, start, filled);
+            g.DrawArc(arc, ring, start, filled);
+        }
+
+        var middle = area.X + size / 2;
+        var big = Sized(size * 0.27f, true);
+        var small = Sized(Math.Max(size * 0.085f, 10), false);
+        var number = value is null ? "–" : $"{value:0}";
+        var numberWidth = Width(g, number, big);
+        var unitWidth = Width(g, unit, small);
+        var x = middle - (numberWidth + unitWidth + 3) / 2;
+        var y = area.Y + size * 0.31f;
+        Text(g, number, big, _theme.Text, x, y);
+        Text(g, unit, small, _theme.Muted, x + numberWidth + 3, y + big.Size * 0.65f);
+
+        Centre(g, status, small, status.Length > 0 && reading is not null ? color : _theme.Muted, middle, area.Y + size * 0.64f);
+        Centre(g, label, small, _theme.Muted, middle, area.Y + size * 0.84f);
+    }
+
+    private void Centre(Graphics g, string text, Font font, Color color, float x, float y)
+    {
+        var width = Width(g, text, font);
+        Text(g, text, font, color, x - width / 2, y, width + 2);
+    }
+
+    private static Pen RoundPen(Color color, float width) =>
+        new(color, width) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+
+    // Fonts are kept by size, in steps of two pixels so that a resizing dial does not make hundreds.
+    private Font Sized(float pixels, bool bold)
+    {
+        var size = Math.Max((int)Math.Round(pixels / 2) * 2, 8);
+        if (!_sized.TryGetValue((size, bold), out var font)) _sized[(size, bold)] = font = Font(size, bold);
+        return font;
+    }
+
+    private float? MemoryPercent => _data is { Memory.TotalBytes: > 0 }
+        ? (float)(_data.Memory.UsedBytes / _data.Memory.TotalBytes * 100) : null;
+
+    // The height the history graph and its label take from a card.
+    private static float ChartBlock(RectangleF card, float baseHeight) =>
+        HistoryHeight + Math.Max(card.Height - baseHeight - HistoryHeight, 0) * 0.35f;
+
+    private RectangleF History(Graphics g, RectangleF card, float y, string label, Queue<float?> history, Color accent, int hover)
+    {
+        Text(g, label, _small, _theme.Muted, card.X + 20, y + 4);
+        var chart = new RectangleF(card.X + 20, y + 24, card.Width - 40, Math.Max(card.Bottom - y - 40, 1));
         Graph(g, chart, history, accent, hover);
         return chart;
+    }
+
+    private float? Shown(string key, float? reading) =>
+        reading is null ? null : _dials.GetValueOrDefault(key);
+
+    private IEnumerable<(string Key, float? Reading)> Readings =>
+    [
+        ("cpuTemp", _data?.Cpu?.Temp), ("cpuLoad", _data?.Cpu?.Load),
+        ("gpuTemp", _data?.Gpu?.Temp), ("gpuLoad", _data?.Gpu?.Load),
+        ("ram", MemoryPercent),
+    ];
+
+    /// <summary>The parts of the window that change while the dials sweep.</summary>
+    public IReadOnlyList<RectangleF> DialAreas => _dialAreas;
+
+    /// <summary>Moves the dials towards the latest readings. Returns false once they have arrived.</summary>
+    public bool Sweep(float seconds)
+    {
+        var busy = false;
+        var part = 1 - MathF.Exp(-seconds / 0.09f);
+        foreach (var (key, reading) in Readings)
+        {
+            if (reading is not { } goal) continue;
+            var now = _dials.GetValueOrDefault(key);
+            // Close enough is not worth another frame.
+            now = !_smooth || Math.Abs(goal - now) < 0.6f ? goal : now + (goal - now) * part;
+            if (now != goal) busy = true;
+            _dials[key] = now;
+        }
+        return busy;
+    }
+
+    private void Settle()
+    {
+        foreach (var (key, reading) in Readings)
+        {
+            if (reading is { } value) _dials[key] = value;
+        }
     }
 
     private void Graph(Graphics g, RectangleF chart, Queue<float?> history, Color accent, int hover)
@@ -471,13 +608,6 @@ internal sealed class Dashboard : IDisposable
         var room = card.Width - 59 - Width(g, title, _title) - 14;
         var w = Math.Min(Width(g, detail, _body), room);
         Text(g, detail, _body, _theme.Muted, card.Right - 20 - w, card.Y + 17, w + 1);
-    }
-
-    private void Number(Graphics g, float? value, string unit, float x, float y)
-    {
-        var text = value is null ? "–" : $"{value:0}";
-        Text(g, text, _big, _theme.Text, x, y);
-        Text(g, unit, _unit, _theme.Muted, x + Width(g, text, _big) + 3, y + 22);
     }
 
     private void Status(Graphics g, float x, float y, string icon, Color color, string word)
