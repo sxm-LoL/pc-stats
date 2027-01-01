@@ -3,17 +3,44 @@ namespace PcStats;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
-        // "PcStats.exe --dump sensors.txt" lists every sensor, for troubleshooting.
-        if (args is ["--dump", var path])
+        ApplicationConfiguration.Initialize();
+
+        switch (args)
         {
-            using var reader = new SensorReader();
-            File.WriteAllText(path, reader.Dump());
-            return;
+            // Lists every sensor, for troubleshooting.
+            case ["--dump", var path]:
+                using (var reader = new SensorReader())
+                    File.WriteAllText(path, reader.Dump());
+                return 0;
+            // Draws the dashboard with sample readings to a picture.
+            case ["--screenshot", var path, var theme, var accent, var width]:
+                Dashboard.SaveSample(path, theme, accent, int.Parse(width));
+                return 0;
+            case ["--startup", "on" or "off"]:
+                var settings = Settings.Load();
+                var ok = Startup.Set(args[1] == "on", settings);
+                settings.Save();
+                return ok ? 0 : 1;
         }
 
-        ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        // A second launch brings the running window forward instead of reading the sensors twice.
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\PcStats.Show");
+        using var mutex = new Mutex(true, @"Local\PcStats", out var first);
+        if (!first)
+        {
+            show.Set();
+            return 0;
+        }
+
+        var options = Settings.Load();
+        using var form = new MainForm(options, args.Contains("--startup") && options.StartMinimized);
+        var wait = ThreadPool.RegisterWaitForSingleObject(
+            show, (_, _) => form.BeginInvoke(form.Reveal), null, Timeout.Infinite, false);
+        Application.Run(form);
+        wait.Unregister(null);
+        form.Shutdown();
+        return 0;
     }
 }

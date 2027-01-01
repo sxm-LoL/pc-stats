@@ -14,13 +14,34 @@ internal sealed class SensorReader : IDisposable
 {
     private readonly Computer _computer = new() { IsCpuEnabled = true, IsGpuEnabled = true };
 
-    public SensorReader() => _computer.Open();
+    private static readonly TimeSpan DriveInterval = TimeSpan.FromSeconds(30);
+
+    private readonly IHardware? _cpu, _gpu;
+    private List<Drive> _drives = [];
+    private long _drivesRead;
+
+    public SensorReader()
+    {
+        _computer.Open();
+        Update();
+        _cpu = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
+        _gpu = PickGpu();
+    }
 
     public Snapshot Read()
     {
-        Update();
-        var cpu = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
-        var gpu = PickGpu();
+        var cpu = _cpu;
+        var gpu = _gpu;
+        // Only the two devices on screen are polled.
+        cpu?.Update();
+        gpu?.Update();
+
+        // Drive space changes slowly, so it is not worth asking every time.
+        if (_drivesRead == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(_drivesRead) >= DriveInterval)
+        {
+            _drives = ReadDrives();
+            _drivesRead = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
 
         return new Snapshot(
             cpu is null ? null : new Chip(
@@ -33,7 +54,7 @@ internal sealed class SensorReader : IDisposable
                 Value(gpu, SensorType.Load, "GPU Core") ?? Value(gpu, SensorType.Load, "D3D 3D"),
                 Temperature(gpu, "GPU Core", "GPU Hot Spot")),
             ReadMemory(),
-            ReadDrives(),
+            _drives,
             !PawnIo.IsInstalled);
     }
 

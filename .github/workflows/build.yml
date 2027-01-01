@@ -22,6 +22,40 @@ jobs:
           $p = Start-Process dist/PcStats.exe -ArgumentList '--dump', 'sensors.txt' -Wait -PassThru
           if (Test-Path sensors.txt) { Get-Content sensors.txt }
           if ($p.ExitCode -ne 0 -or -not (Test-Path sensors.txt)) { exit 1 }
+      - name: Check run on startup
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/PcStats.exe -ArgumentList '--startup', 'on' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+          schtasks /Query /TN "PC Stats" /XML
+          $p = Start-Process dist/PcStats.exe -ArgumentList '--startup', 'off' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if (Get-ScheduledTask -TaskName "PC Stats" -ErrorAction SilentlyContinue) { exit 1 }
+      - name: Check that the window runs, and measure it
+        shell: pwsh
+        run: .github/measure.ps1 -Exe dist/PcStats.exe -Label native
+      - name: Draw the themes with sample readings
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots | Out-Null
+          foreach ($s in @('Dark Multicolour 980', 'Light Multicolour 980', 'Black Green 420', 'Slate Pink 980')) {
+            $theme, $accent, $width = $s -split ' '
+            $p = Start-Process dist/PcStats.exe -ArgumentList '--screenshot', "shots/$theme.png", $theme, $accent, $width -Wait -PassThru
+            if ($p.ExitCode -ne 0) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+      # TEMPORARY: compare with the previous, browser-based version.
+      - uses: actions/checkout@v4
+        with:
+          ref: 5ad2c5aab0bb48539947a9dd5d8ed3a4c31aa6d2
+          path: old
+      - shell: pwsh
+        run: |
+          dotnet publish old/src/PcStats -c Release --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o olddist
+          .github/measure.ps1 -Exe olddist/PcStats.exe -Label browser
       - uses: actions/upload-artifact@v4
         with:
           name: PcStats-windows
