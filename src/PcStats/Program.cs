@@ -15,8 +15,8 @@ internal static class Program
                     File.WriteAllText(path, reader.Dump());
                 return 0;
             // Draws the dashboard with sample readings to a picture.
-            case ["--screenshot", var path, var theme, var accent, var width]:
-                Dashboard.SaveSample(path, theme, accent, int.Parse(width));
+            case ["--screenshot", var path, var theme, var accent, var width, var height]:
+                Dashboard.SaveSample(path, theme, accent, int.Parse(width), int.Parse(height));
                 return 0;
             case ["--startup", "on" or "off"]:
                 var settings = Settings.Load();

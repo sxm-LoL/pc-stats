@@ -16,6 +16,7 @@ internal sealed class MainForm : Form
     private SensorReader? _reader;
     private Task<Snapshot>? _pending;
     private (int Chart, int Sample) _hover;
+    private float _zoom = 1, _width = 980;
     private bool _startHidden, _exiting;
 
     public MainForm(Settings settings, bool startHidden)
@@ -49,7 +50,8 @@ internal sealed class MainForm : Form
     public void Reveal()
     {
         Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = _settings.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
         Activate();
     }
 
@@ -119,13 +121,14 @@ internal sealed class MainForm : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var scale = DeviceDpi / 96f;
         var g = e.Graphics;
         g.Clear(_dashboard.Page);
         g.TranslateTransform(AutoScrollPosition.X, AutoScrollPosition.Y);
-        g.ScaleTransform(scale, scale);
-        _dashboard.Draw(g, ClientSize.Width / scale, _hover);
+        g.ScaleTransform(Scaling, Scaling);
+        _dashboard.Draw(g, _width, _hover);
     }
+
+    private float Scaling => DeviceDpi / 96f * _zoom;
 
     protected override void OnScroll(ScrollEventArgs se)
     {
@@ -162,8 +165,7 @@ internal sealed class MainForm : Form
 
     private PointF ToDashboard(Point p)
     {
-        var scale = DeviceDpi / 96f;
-        return new PointF((p.X - AutoScrollPosition.X) / scale, (p.Y - AutoScrollPosition.Y) / scale);
+        return new PointF((p.X - AutoScrollPosition.X) / Scaling, (p.Y - AutoScrollPosition.Y) / Scaling);
     }
 
     private void SetHover((int, int) hover)
@@ -210,8 +212,11 @@ internal sealed class MainForm : Form
 
     private void UpdateScrollSize()
     {
-        var scale = DeviceDpi / 96f;
-        var size = new Size(0, (int)(_dashboard.Height(ClientSize.Width / scale) * scale));
+        if (WindowState == FormWindowState.Minimized) return;
+        var dpi = DeviceDpi / 96f;
+        var fit = _dashboard.Fit(ClientSize.Width / dpi, ClientSize.Height / dpi);
+        (_zoom, _width) = (fit.Zoom, fit.Width);
+        var size = new Size(0, (int)(fit.Height * Scaling));
         if (AutoScrollMinSize != size) AutoScrollMinSize = size;
     }
 
@@ -365,6 +370,7 @@ internal sealed class MainForm : Form
             {
                 StartPosition = FormStartPosition.Manual;
                 Bounds = saved;
+                if (_settings.Maximized) WindowState = FormWindowState.Maximized;
                 return;
             }
         }
@@ -377,6 +383,7 @@ internal sealed class MainForm : Form
         var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         if (IsHandleCreated && bounds is { Width: > 0, Height: > 0 })
             _settings.Bounds = [bounds.X, bounds.Y, bounds.Width, bounds.Height];
+        if (WindowState != FormWindowState.Minimized) _settings.Maximized = WindowState == FormWindowState.Maximized;
         _settings.Save();
     }
 

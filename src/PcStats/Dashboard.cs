@@ -4,7 +4,7 @@ using System.Drawing.Text;
 
 namespace PcStats;
 
-/// <summary>Draws the whole window. Coordinates are in 96-dpi units; the caller scales.</summary>
+/// <summary>Draws the whole window. Coordinates are in 96-dpi units times the zoom; the caller scales.</summary>
 internal sealed class Dashboard : IDisposable
 {
     public const int Samples = 60;
@@ -20,14 +20,17 @@ internal sealed class Dashboard : IDisposable
         FormatFlags = StringFormatFlags.NoWrap,
     };
 
-    private readonly Queue<float?> _cpuHistory = new(), _gpuHistory = new();
+    private readonly Queue<float?> _cpuHistory = new(), _gpuHistory = new(), _memoryHistory = new();
     private Snapshot? _data;
     private Theme _theme = Theme.Get("Dark");
     private Color[] _accents = Theme.GetAccents("Multicolour", "");
 
     public int RefreshSeconds { get; set; } = 2;
     public RectangleF SettingsButton { get; private set; }
-    private RectangleF _cpuChart, _gpuChart;
+    private RectangleF _cpuChart, _gpuChart, _memoryChart;
+    // Height added to each processor and graphics graph, and the height of the memory graph.
+    private float _stretch, _memoryGraph;
+    private bool _wide;
 
     public Color Page => _theme.Page;
 
@@ -42,6 +45,7 @@ internal sealed class Dashboard : IDisposable
     {
         _data = data;
         Push(_cpuHistory, data.Cpu?.Load);
+        Push(_memoryHistory, data.Memory.TotalBytes > 0 ? (float)(data.Memory.UsedBytes / data.Memory.TotalBytes * 100) : null);
         Push(_gpuHistory, data.Gpu?.Load);
     }
 
@@ -49,20 +53,56 @@ internal sealed class Dashboard : IDisposable
     {
         _cpuHistory.Clear();
         _gpuHistory.Clear();
+        _memoryHistory.Clear();
     }
 
-    public float Height(float width)
+    /// <summary>
+    /// Fits the layout to a window: larger text on big screens, one column on tall ones,
+    /// and graphs that take up any height left over.
+    /// </summary>
+    public (float Zoom, float Width, float Height) Fit(float windowWidth, float windowHeight)
     {
-        var chips = Wide(width) ? ChipHeight : 2 * ChipHeight + Pad;
-        var hint = ShowHint ? HintHeight + Pad : 0;
-        return 44 + hint + chips + Pad + MemoryHeight + Pad + StorageHeight + Pad;
+        var tall = windowHeight > windowWidth * 1.3f;
+        var zoom = Math.Clamp(Math.Min(windowWidth / (tall ? 560 : 980), windowHeight / (tall ? 1000 : 700)), 1, 2.5f);
+        var width = windowWidth / zoom;
+        _wide = !tall && width >= 736;
+
+        _stretch = _memoryGraph = 0;
+        var spare = windowHeight / zoom - Height;
+        var graphs = _wide ? 1 : 2;
+        // The memory graph needs room for itself and its label before it is worth showing.
+        if (spare >= 100)
+        {
+            var share = (spare - 24) / (graphs + 1);
+            _memoryGraph = Math.Max(share, 68);
+            _stretch = Math.Max((spare - 24 - _memoryGraph) / graphs, 0);
+        }
+        else
+        {
+            _stretch = Math.Max(spare / graphs, 0);
+        }
+        return (zoom, width, Height);
     }
+
+    private float Height
+    {
+        get
+        {
+            var chip = ChipHeight + _stretch;
+            var chips = _wide ? chip : 2 * chip + Pad;
+            var hint = ShowHint ? HintHeight + Pad : 0;
+            return 44 + hint + chips + Pad + MemoryCardHeight + Pad + StorageHeight + Pad;
+        }
+    }
+
+    private float MemoryCardHeight => MemoryHeight + (_memoryGraph > 0 ? _memoryGraph + 24 : 0);
 
     /// <summary>The graph sample under the pointer, used to redraw only when it changes.</summary>
     public (int Chart, int Sample) Hit(PointF point)
     {
         if (_cpuChart.Contains(point)) return (1, Sample(_cpuChart, point.X));
         if (_gpuChart.Contains(point)) return (2, Sample(_gpuChart, point.X));
+        if (_memoryChart.Contains(point)) return (3, Sample(_memoryChart, point.X));
         return (0, 0);
     }
 
@@ -86,21 +126,29 @@ internal sealed class Dashboard : IDisposable
             y += HintHeight + Pad;
         }
 
-        var half = Wide(width) ? (width - 3 * Pad) / 2 : width - 2 * Pad;
-        var cpu = new RectangleF(Pad, y, half, ChipHeight);
-        var gpu = Wide(width)
-            ? new RectangleF(2 * Pad + half, y, half, ChipHeight)
-            : new RectangleF(Pad, y + ChipHeight + Pad, half, ChipHeight);
+        var half = _wide ? (width - 3 * Pad) / 2 : width - 2 * Pad;
+        var chipHeight = ChipHeight + _stretch;
+        var cpu = new RectangleF(Pad, y, half, chipHeight);
+        var gpu = _wide
+            ? new RectangleF(2 * Pad + half, y, half, chipHeight)
+            : new RectangleF(Pad, y + chipHeight + Pad, half, chipHeight);
         _cpuChart = Chip(g, cpu, "Processor", _data?.Cpu, _cpuHistory, _accents[0], hover.Chart == 1 ? hover.Sample : -1);
         _gpuChart = Chip(g, gpu, "Graphics", _data?.Gpu, _gpuHistory, _accents[1], hover.Chart == 2 ? hover.Sample : -1);
         y = gpu.Bottom + Pad;
 
-        var memory = new RectangleF(Pad, y, width - 2 * Pad, MemoryHeight);
+        var memory = new RectangleF(Pad, y, width - 2 * Pad, MemoryCardHeight);
         Header(g, memory, "Memory", _accents[2],
             _data is null ? "" : $"{Size(_data.Memory.UsedBytes)} of {Size(_data.Memory.TotalBytes)} used");
         var used = _data is { Memory.TotalBytes: > 0 } ? (float)(_data.Memory.UsedBytes / _data.Memory.TotalBytes * 100) : (float?)null;
         Number(g, used, "%", memory.X + 20, y + 44);
         Bar(g, memory.X + 20, y + 102, memory.Width - 40, used, _accents[2]);
+        _memoryChart = RectangleF.Empty;
+        if (_memoryGraph > 0)
+        {
+            Text(g, $"Memory, last {Span} (0–100%)", _small, _theme.Muted, memory.X + 20, memory.Y + 122);
+            _memoryChart = new RectangleF(memory.X + 20, memory.Y + 142, memory.Width - 40, _memoryGraph);
+            Graph(g, _memoryChart, _memoryHistory, _accents[2], hover.Chart == 3 ? hover.Sample : -1);
+        }
         y = memory.Bottom + Pad;
 
         var storage = new RectangleF(Pad, y, width - 2 * Pad, StorageHeight);
@@ -124,7 +172,7 @@ internal sealed class Dashboard : IDisposable
         }
     }
 
-    public static void SaveSample(string path, string theme, string accent, int width)
+    public static void SaveSample(string path, string theme, string accent, int width, int height)
     {
         using var dashboard = new Dashboard();
         dashboard.Apply(new Settings { Theme = theme, Accent = accent });
@@ -138,10 +186,12 @@ internal sealed class Dashboard : IDisposable
                 [new Drive("C:", "Windows", 612 * gb, 931 * gb), new Drive("D:", "Games", 1790 * gb, 1863 * gb)],
                 false));
         }
-        using var bitmap = new Bitmap(width, (int)Math.Ceiling(dashboard.Height(width)), PixelFormat.Format32bppArgb);
+        var fit = dashboard.Fit(width, height);
+        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bitmap);
         g.Clear(dashboard.Page);
-        dashboard.Draw(g, width, (0, 0));
+        g.ScaleTransform(fit.Zoom, fit.Zoom);
+        dashboard.Draw(g, fit.Width, (0, 0));
         bitmap.Save(path, ImageFormat.Png);
     }
 
@@ -153,7 +203,7 @@ internal sealed class Dashboard : IDisposable
 
     private bool ShowHint => _data is { DriverMissing: true, Cpu.Temp: null };
     private float StorageHeight => 50 + (_data?.Drives.Sum(d => d.UsedBytes / d.TotalBytes >= 0.9 ? 64 : 46) ?? 46);
-    private static bool Wide(float width) => width >= 736;
+    private string Span => Samples * RefreshSeconds is var s && s < 120 ? $"{s} seconds" : $"{s / 60} minutes";
     private static int Sample(RectangleF chart, float x) =>
         (int)Math.Clamp(Math.Round((x - chart.X) / chart.Width * (Samples - 1)), 0, Samples - 1);
 
@@ -177,11 +227,14 @@ internal sealed class Dashboard : IDisposable
         Bar(g, right, y + 74, column, temp, color);
         Status(g, right, y + 88, icon, color, word);
 
-        var seconds = Samples * RefreshSeconds;
-        var span = seconds < 120 ? $"{seconds} seconds" : $"{seconds / 60} minutes";
-        Text(g, $"Usage, last {span} (0–100%)", _small, _theme.Muted, x, y + 112);
+        Text(g, $"Usage, last {Span} (0–100%)", _small, _theme.Muted, x, y + 112);
+        var chart = new RectangleF(x, y + 132, card.Width - 40, 68 + _stretch);
+        Graph(g, chart, history, accent, hover);
+        return chart;
+    }
 
-        var chart = new RectangleF(x, y + 132, card.Width - 40, 68);
+    private void Graph(Graphics g, RectangleF chart, Queue<float?> history, Color accent, int hover)
+    {
         using (var grid = new Pen(_theme.Line, 1))
         {
             foreach (var line in new[] { chart.Top, chart.Top + chart.Height / 2, chart.Bottom })
@@ -219,7 +272,6 @@ internal sealed class Dashboard : IDisposable
             Fill(g, _theme.Page, tip, 6);
             Text(g, label, _small, _theme.Text, tip.X + 8, tip.Y + 3);
         }
-        return chart;
     }
 
     private void Header(Graphics g, RectangleF card, string title, Color accent, string detail)

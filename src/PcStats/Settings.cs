@@ -17,6 +17,7 @@ internal sealed class Settings
     public string? TriedUpdate { get; set; }
     public string? StartupPath { get; set; }
     public int[]? Bounds { get; set; }
+    public bool Maximized { get; set; }
 
     private static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PcStats", "settings.json");
