@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -17,6 +18,11 @@ internal sealed class MainForm : Form
     private Task<Snapshot>? _pending;
     private (int Chart, int Sample) _hover;
     private float _zoom = 1, _width = 980;
+    // Runs only while cards are moving.
+    private readonly System.Windows.Forms.Timer _frames = new() { Interval = 15 };
+    private long _lastFrame;
+    private Card? _pressed;
+    private Point _pressedAt;
     private bool _startHidden, _exiting;
 
     public MainForm(Settings settings, bool startHidden)
@@ -39,6 +45,7 @@ internal sealed class MainForm : Form
         _menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; };
         _tray.ContextMenuStrip = ContextMenuStrip = _menu;
         _timer.Tick += (_, _) => Poll();
+        _frames.Tick += (_, _) => Animate();
         _updateTimer.Tick += (_, _) =>
         {
             _updateTimer.Interval = (int)TimeSpan.FromDays(1).TotalMilliseconds;
@@ -60,6 +67,7 @@ internal sealed class MainForm : Form
     {
         _exiting = true;
         _timer.Dispose();
+        _frames.Dispose();
         _updateTimer.Dispose();
         _tray.Dispose();
         SaveSettings();
@@ -146,6 +154,22 @@ internal sealed class MainForm : Form
     {
         base.OnMouseMove(e);
         var point = ToDashboard(e.Location);
+
+        // A press turns into a drag once the pointer has clearly moved.
+        if (_pressed is { } card && e.Button == MouseButtons.Left && !_dashboard.Dragging
+            && (Math.Abs(e.X - _pressedAt.X) > SystemInformation.DragSize.Width
+                || Math.Abs(e.Y - _pressedAt.Y) > SystemInformation.DragSize.Height))
+        {
+            _hover = (0, 0);
+            _dashboard.BeginDrag(card, ToDashboard(_pressedAt));
+        }
+        if (_dashboard.Dragging)
+        {
+            Cursor = Cursors.SizeAll;
+            if (_dashboard.DragTo(point)) UpdateScrollSize();
+            StartAnimating();
+            return;
+        }
         Cursor = _dashboard.SettingsButton.Contains(point) ? Cursors.Hand : Cursors.Default;
         SetHover(_dashboard.Hit(point));
     }
@@ -154,6 +178,69 @@ internal sealed class MainForm : Form
     {
         base.OnMouseLeave(e);
         SetHover((0, 0));
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        _pressedAt = e.Location;
+        _pressed = _dashboard.CardAt(ToDashboard(e.Location));
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        Drop();
+    }
+
+    // Also covers losing the mouse half way, such as when another window takes over.
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        Drop();
+    }
+
+    private void Drop()
+    {
+        _pressed = null;
+        if (!_dashboard.Dragging) return;
+        _dashboard.EndDrag();
+        Cursor = Cursors.Default;
+        _settings.CardOrder = _dashboard.Order;
+        _settings.Save();
+        UpdateScrollSize();
+        StartAnimating();
+    }
+
+    private void StartAnimating()
+    {
+        if (_frames.Enabled) return;
+        _lastFrame = Stopwatch.GetTimestamp();
+        _frames.Start();
+    }
+
+    private void Animate()
+    {
+        var seconds = (float)Stopwatch.GetElapsedTime(_lastFrame).TotalSeconds;
+        _lastFrame = Stopwatch.GetTimestamp();
+
+        // Dragging near the top or bottom edge scrolls a window too small to show everything.
+        if (_dashboard.Dragging && VerticalScroll.Visible)
+        {
+            var y = PointToClient(Cursor.Position).Y;
+            var scroll = y < 40 ? -12 : y > ClientSize.Height - 40 ? 12 : 0;
+            if (scroll != 0)
+            {
+                AutoScrollPosition = new Point(0, -AutoScrollPosition.Y + scroll);
+                if (_dashboard.DragTo(ToDashboard(PointToClient(Cursor.Position)))) UpdateScrollSize();
+            }
+        }
+
+        // Respects the Windows setting that turns animations off.
+        var moving = _dashboard.Step(seconds, SystemInformation.UIEffectsEnabled);
+        Invalidate();
+        if (!moving && !_dashboard.Dragging) _frames.Stop();
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
@@ -246,6 +333,20 @@ internal sealed class MainForm : Form
     {
         _menu.Items.Clear();
         _menu.Items.Add("Open PC Stats", null, (_, _) => Reveal());
+
+        // Right-clicking a card in two columns also offers to widen it.
+        var pointer = PointToClient(Cursor.Position);
+        if (Visible && ClientRectangle.Contains(pointer) && _dashboard.TwoColumns
+            && _dashboard.CardAt(ToDashboard(pointer)) is { } card)
+        {
+            Toggle($"Full-width {card.ToString().ToLowerInvariant()} box", _dashboard.IsFullWidth(card), _ =>
+            {
+                _dashboard.ToggleWidth(card);
+                _settings.FullWidth = _dashboard.FullWidth;
+                _settings.CardOrder = _dashboard.Order;
+                StartAnimating();
+            });
+        }
         _menu.Items.Add(new ToolStripSeparator());
 
         var themes = Submenu("Theme");
@@ -263,6 +364,12 @@ internal sealed class MainForm : Form
         var layouts = Submenu("Layout");
         foreach (var name in new[] { "Auto", "One column", "Two columns" })
             Check(layouts, name, _settings.Layout == name, () => _settings.Layout = name);
+
+        _menu.Items.Add("Reset box positions", null, (_, _) => Change(() =>
+        {
+            _settings.CardOrder = null;
+            _settings.FullWidth = null;
+        }));
 
         var opacity = Submenu("Transparency");
         foreach (var percent in new[] { 100, 90, 80, 70, 60, 50 })

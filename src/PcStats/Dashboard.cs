@@ -4,11 +4,15 @@ using System.Drawing.Text;
 
 namespace PcStats;
 
+internal enum Card { Processor, Graphics, Memory, Storage }
+
 /// <summary>Draws the whole window. Coordinates are in 96-dpi units times the zoom; the caller scales.</summary>
 internal sealed class Dashboard : IDisposable
 {
     public const int Samples = 60;
     private const float Pad = 16, ChipHeight = 264, MemoryHeight = 128, HintHeight = 60;
+    // Card height taken up by everything other than its graph.
+    private const float ChipChrome = 196, MemoryChrome = 152;
     private static readonly Color Good = Color.FromArgb(0x0a, 0xac, 0x23);
     private static readonly Color Warn = Color.FromArgb(0xf2, 0xa6, 0x00);
     private static readonly Color Bad = Color.FromArgb(0xeb, 0x62, 0x63);
@@ -29,9 +33,17 @@ internal sealed class Dashboard : IDisposable
     private string _layout = "Auto";
     public RectangleF SettingsButton { get; private set; }
     private RectangleF _cpuChart, _gpuChart, _memoryChart;
-    // Height added to each processor and graphics graph, and the height of the memory graph.
-    private float _stretch, _memoryGraph;
     private bool _wide;
+    private float _contentHeight;
+
+    private readonly List<Card> _order = [.. Enum.GetValues<Card>()];
+    private readonly HashSet<Card> _fullWidth = [Card.Memory, Card.Storage];
+    // Where each card belongs, and where it is drawn while it moves there.
+    private readonly Dictionary<Card, RectangleF> _target = [], _shown = [];
+    private readonly Dictionary<Card, RectangleF> _speed = [];
+    private Card? _dragged, _lastOver;
+    private PointF _pointer, _grab;
+    private bool _moving;
 
     public Color Page => _theme.Page;
 
@@ -41,6 +53,19 @@ internal sealed class Dashboard : IDisposable
         _accents = Theme.GetAccents(settings.Accent, settings.CustomAccent);
         RefreshSeconds = settings.RefreshSeconds;
         _layout = settings.Layout;
+
+        _order.Clear();
+        foreach (var name in settings.CardOrder ?? [])
+        {
+            if (Enum.TryParse<Card>(name, out var card) && Enum.IsDefined(card) && !_order.Contains(card)) _order.Add(card);
+        }
+        _order.AddRange(Enum.GetValues<Card>().Except(_order));
+
+        _fullWidth.Clear();
+        foreach (var name in settings.FullWidth ?? ["Memory", "Storage"])
+        {
+            if (Enum.TryParse<Card>(name, out var card)) _fullWidth.Add(card);
+        }
     }
 
     public void Add(Snapshot data)
@@ -70,36 +95,156 @@ internal sealed class Dashboard : IDisposable
         // Two columns chosen for a narrow window: shrink rather than squash them.
         if (_wide) zoom = Math.Min(zoom, windowWidth / 760);
         var width = windowWidth / zoom;
-
-        _stretch = _memoryGraph = 0;
-        var spare = windowHeight / zoom - Height;
-        var graphs = _wide ? 1 : 2;
-        // The memory graph needs room for itself and its label before it is worth showing.
-        if (spare >= 100)
-        {
-            var share = (spare - 24) / (graphs + 1);
-            _memoryGraph = Math.Max(share, 68);
-            _stretch = Math.Max((spare - 24 - _memoryGraph) / graphs, 0);
-        }
-        else
-        {
-            _stretch = Math.Max(spare / graphs, 0);
-        }
-        return (zoom, width, Height);
+        Arrange(width, windowHeight / zoom);
+        return (zoom, width, _contentHeight);
     }
 
-    private float Height
+    // Places the cards in their order, then shares any spare height between the rows with graphs.
+    private void Arrange(float width, float height)
     {
-        get
+        var rows = new List<List<Card>>();
+        for (var i = 0; i < _order.Count; i++)
         {
-            var chip = ChipHeight + _stretch;
-            var chips = _wide ? chip : 2 * chip + Pad;
-            var hint = ShowHint ? HintHeight + Pad : 0;
-            return 44 + hint + chips + Pad + MemoryCardHeight + Pad + StorageHeight + Pad;
+            var pair = _wide && !_fullWidth.Contains(_order[i])
+                && i + 1 < _order.Count && !_fullWidth.Contains(_order[i + 1]);
+            rows.Add(pair ? [_order[i], _order[++i]] : [_order[i]]);
         }
+
+        var heights = rows.Select(row => row.Max(BaseHeight)).ToList();
+        var top = 44 + (ShowHint ? HintHeight + Pad : 0);
+        var spare = Math.Max(height - top - heights.Sum() - rows.Count * Pad, 0);
+
+        var growing = rows.Select((row, i) => (row, i)).Where(r => r.row.Any(c => c != Card.Storage)).ToList();
+        // A memory graph on its own row needs room before it is worth showing.
+        if (growing.Count > 1 && spare / growing.Count < 100)
+            growing.RemoveAll(r => r.row is [Card.Memory]);
+        foreach (var (_, i) in growing)
+            heights[i] += spare / growing.Count;
+
+        var y = top;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var w = (width - (row.Count + 1) * Pad) / row.Count;
+            for (var column = 0; column < row.Count; column++)
+                Place(row[column], new RectangleF(Pad + column * (w + Pad), y, w, heights[i]));
+            y += heights[i] + Pad;
+        }
+        _contentHeight = y;
     }
 
-    private float MemoryCardHeight => MemoryHeight + (_memoryGraph > 0 ? _memoryGraph + 24 : 0);
+    private float BaseHeight(Card card) => card switch
+    {
+        Card.Memory => MemoryHeight,
+        Card.Storage => StorageHeight,
+        _ => ChipHeight,
+    };
+
+    private void Place(Card card, RectangleF area)
+    {
+        _target[card] = area;
+        if (_moving && _shown.ContainsKey(card)) return;
+        _shown[card] = area;
+        _speed[card] = RectangleF.Empty;
+    }
+
+    public Card? CardAt(PointF point)
+    {
+        foreach (var (card, area) in _target)
+        {
+            if (area.Contains(point)) return card;
+        }
+        return null;
+    }
+
+    public bool Dragging => _dragged is not null;
+    public bool IsFullWidth(Card card) => _fullWidth.Contains(card);
+    public bool TwoColumns => _wide;
+
+    public string[] Order => _order.Select(c => c.ToString()).ToArray();
+    public string[] FullWidth => _fullWidth.Select(c => c.ToString()).ToArray();
+
+    public void BeginDrag(Card card, PointF point)
+    {
+        _dragged = card;
+        _lastOver = null;
+        _pointer = point;
+        var area = _shown[card];
+        // Held at the same relative spot, even if the card changes size on the way.
+        _grab = new PointF((point.X - area.X) / area.Width, (point.Y - area.Y) / area.Height);
+        _moving = true;
+    }
+
+    /// <summary>Returns true when the other cards have to move, which needs a new layout.</summary>
+    public bool DragTo(PointF point)
+    {
+        if (_dragged is not { } card) return false;
+        _pointer = point;
+        _moving = true;
+
+        var over = CardAt(point);
+        if (over == card) return false;
+        // Swap once on entering a card, so a card that moves under the pointer does not swap straight back.
+        if (over == _lastOver) return false;
+        _lastOver = over;
+        if (over is not { } other) return false;
+
+        var index = _order.IndexOf(other);
+        _order.Remove(card);
+        _order.Insert(index, card);
+        return true;
+    }
+
+    public void EndDrag()
+    {
+        _dragged = null;
+        _moving = true;
+    }
+
+    /// <summary>Moves the cards on by one frame. Returns false once everything has come to rest.</summary>
+    public bool Step(float seconds, bool animate)
+    {
+        var busy = false;
+        foreach (var card in _order)
+        {
+            if (!_shown.TryGetValue(card, out var now)) continue;
+            var goal = _target[card];
+            var speed = _speed[card];
+
+            float[] at = [now.X, now.Y, now.Width, now.Height], to = [goal.X, goal.Y, goal.Width, goal.Height];
+            float[] v = [speed.X, speed.Y, speed.Width, speed.Height];
+            for (var i = 0; i < 4; i++)
+            {
+                // A lightly under-damped spring, in small steps to stay stable.
+                for (var left = Math.Min(seconds, 0.05f); animate && left > 0; left -= 0.004f)
+                {
+                    var step = Math.Min(left, 0.004f);
+                    v[i] += (320 * (to[i] - at[i]) - 30 * v[i]) * step;
+                    at[i] += v[i] * step;
+                }
+                if (!animate || Math.Abs(to[i] - at[i]) < 0.4f && Math.Abs(v[i]) < 8) (at[i], v[i]) = (to[i], 0);
+                else busy = true;
+            }
+
+            var next = new RectangleF(at[0], at[1], at[2], at[3]);
+            if (card == _dragged)
+            {
+                next.X = _pointer.X - _grab.X * next.Width;
+                next.Y = _pointer.Y - _grab.Y * next.Height;
+                (v[0], v[1]) = (0, 0);
+            }
+            _shown[card] = next;
+            _speed[card] = new RectangleF(v[0], v[1], v[2], v[3]);
+        }
+        _moving = busy || Dragging;
+        return busy;
+    }
+
+    public void ToggleWidth(Card card)
+    {
+        if (!_fullWidth.Remove(card)) _fullWidth.Add(card);
+        _moving = true;
+    }
 
     /// <summary>The graph sample under the pointer, used to redraw only when it changes.</summary>
     public (int Chart, int Sample) Hit(PointF point)
@@ -124,40 +269,73 @@ internal sealed class Dashboard : IDisposable
         if (ShowHint)
         {
             var hint = new RectangleF(Pad, y, width - 2 * Pad, HintHeight);
-            Card(g, hint, Warn);
+            Panel(g, hint, Warn);
             Text(g, "CPU temperature needs the PawnIO driver.", _title, _theme.Text, hint.X + 18, y + 11, hint.Width - 36);
             Text(g, "Install it from pawnio.eu, then restart PC Stats.", _body, _theme.Muted, hint.X + 18, y + 34, hint.Width - 36);
             y += HintHeight + Pad;
         }
 
-        var half = _wide ? (width - 3 * Pad) / 2 : width - 2 * Pad;
-        var chipHeight = ChipHeight + _stretch;
-        var cpu = new RectangleF(Pad, y, half, chipHeight);
-        var gpu = _wide
-            ? new RectangleF(2 * Pad + half, y, half, chipHeight)
-            : new RectangleF(Pad, y + chipHeight + Pad, half, chipHeight);
-        _cpuChart = Chip(g, cpu, "Processor", _data?.Cpu, _cpuHistory, _accents[0], hover.Chart == 1 ? hover.Sample : -1);
-        _gpuChart = Chip(g, gpu, "Graphics", _data?.Gpu, _gpuHistory, _accents[1], hover.Chart == 2 ? hover.Sample : -1);
-        y = gpu.Bottom + Pad;
+        _cpuChart = _gpuChart = _memoryChart = RectangleF.Empty;
+        foreach (var card in _order)
+        {
+            if (card != _dragged) DrawCard(g, card, _shown[card], hover);
+        }
 
-        var memory = new RectangleF(Pad, y, width - 2 * Pad, MemoryCardHeight);
+        if (_dragged is { } dragged)
+        {
+            // Outline where it will land, then the card itself, lifted above the rest.
+            using (var slot = Rounded(_target[dragged], 14))
+            using (var pen = new Pen(_theme.Muted, 1) { DashStyle = DashStyle.Dash })
+                g.DrawPath(pen, slot);
+            var area = _shown[dragged];
+            using (var shadow = new SolidBrush(Color.FromArgb(70, Color.Black)))
+            using (var path = Rounded(new RectangleF(area.X + 4, area.Y + 10, area.Width, area.Height), 16))
+                g.FillPath(shadow, path);
+            DrawCard(g, dragged, area, (0, 0));
+        }
+    }
+
+    private void DrawCard(Graphics g, Card card, RectangleF area, (int Chart, int Sample) hover)
+    {
+        // While a card changes size, nothing spills outside it.
+        var state = g.Save();
+        g.SetClip(RectangleF.Inflate(area, 1, 1), CombineMode.Intersect);
+        switch (card)
+        {
+            case Card.Processor:
+                _cpuChart = Chip(g, area, "Processor", _data?.Cpu, _cpuHistory, _accents[0], hover.Chart == 1 ? hover.Sample : -1);
+                break;
+            case Card.Graphics:
+                _gpuChart = Chip(g, area, "Graphics", _data?.Gpu, _gpuHistory, _accents[1], hover.Chart == 2 ? hover.Sample : -1);
+                break;
+            case Card.Memory:
+                DrawMemory(g, area, hover.Chart == 3 ? hover.Sample : -1);
+                break;
+            default:
+                DrawStorage(g, area);
+                break;
+        }
+        g.Restore(state);
+    }
+
+    private void DrawMemory(Graphics g, RectangleF memory, int hover)
+    {
         Header(g, memory, "Memory", _accents[2],
             _data is null ? "" : $"{Size(_data.Memory.UsedBytes)} of {Size(_data.Memory.TotalBytes)} used");
         var used = _data is { Memory.TotalBytes: > 0 } ? (float)(_data.Memory.UsedBytes / _data.Memory.TotalBytes * 100) : (float?)null;
-        Number(g, used, "%", memory.X + 20, y + 44);
-        Bar(g, memory.X + 20, y + 102, memory.Width - 40, used, _accents[2]);
-        _memoryChart = RectangleF.Empty;
-        if (_memoryGraph > 0)
-        {
-            Text(g, $"Memory, last {Span} (0–100%)", _small, _theme.Muted, memory.X + 20, memory.Y + 122);
-            _memoryChart = new RectangleF(memory.X + 20, memory.Y + 142, memory.Width - 40, _memoryGraph);
-            Graph(g, _memoryChart, _memoryHistory, _accents[2], hover.Chart == 3 ? hover.Sample : -1);
-        }
-        y = memory.Bottom + Pad;
+        Number(g, used, "%", memory.X + 20, memory.Y + 44);
+        Bar(g, memory.X + 20, memory.Y + 102, memory.Width - 40, used, _accents[2]);
 
-        var storage = new RectangleF(Pad, y, width - 2 * Pad, StorageHeight);
+        if (memory.Height - MemoryChrome < 60) return;
+        Text(g, $"Memory, last {Span} (0–100%)", _small, _theme.Muted, memory.X + 20, memory.Y + 122);
+        _memoryChart = new RectangleF(memory.X + 20, memory.Y + 142, memory.Width - 40, memory.Height - MemoryChrome);
+        Graph(g, _memoryChart, _memoryHistory, _accents[2], hover);
+    }
+
+    private void DrawStorage(Graphics g, RectangleF storage)
+    {
         Header(g, storage, "Storage", _accents[3], "");
-        y += 46;
+        var y = storage.Y + 46;
         foreach (var drive in _data?.Drives ?? [])
         {
             var percent = (float)(drive.UsedBytes / drive.TotalBytes * 100);
@@ -232,7 +410,7 @@ internal sealed class Dashboard : IDisposable
         Status(g, right, y + 88, icon, color, word);
 
         Text(g, $"Usage, last {Span} (0–100%)", _small, _theme.Muted, x, y + 112);
-        var chart = new RectangleF(x, y + 132, card.Width - 40, 68 + _stretch);
+        var chart = new RectangleF(x, y + 132, card.Width - 40, Math.Max(card.Height - ChipChrome, 1));
         Graph(g, chart, history, accent, hover);
         return chart;
     }
@@ -286,7 +464,7 @@ internal sealed class Dashboard : IDisposable
 
     private void Header(Graphics g, RectangleF card, string title, Color accent, string detail)
     {
-        Card(g, card, _theme.Line);
+        Panel(g, card, _theme.Line);
         using (var dot = new SolidBrush(accent))
             g.FillEllipse(dot, card.X + 20, card.Y + 21, 9, 9);
         Text(g, title, _title, _theme.Text, card.X + 39, card.Y + 16);
@@ -319,7 +497,7 @@ internal sealed class Dashboard : IDisposable
         if (filled >= 1) Fill(g, color, new RectangleF(x, y, filled, 8), 4);
     }
 
-    private void Card(Graphics g, RectangleF area, Color border)
+    private void Panel(Graphics g, RectangleF area, Color border)
     {
         using var path = Rounded(area, 14);
         using var brush = new SolidBrush(_theme.Card);

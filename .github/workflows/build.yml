@@ -71,6 +71,10 @@ jobs:
           Start-Sleep 10
           if (Test-Path "$dir\PcStats.exe") { throw 'Files left behind' }
           if (Get-ScheduledTask -TaskName "PC Stats" -ErrorAction SilentlyContinue) { throw 'Startup task left behind' }
+      # TEMPORARY
+      - name: Drag a box with the real mouse
+        shell: pwsh
+        run: .github/dragtest.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: PcStats-Setup

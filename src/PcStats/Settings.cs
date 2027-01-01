@@ -8,6 +8,8 @@ internal sealed class Settings
     public string Accent { get; set; } = "Multicolour";
     public string CustomAccent { get; set; } = "#338ced";
     public string Layout { get; set; } = "Auto";
+    public string[]? CardOrder { get; set; }
+    public string[]? FullWidth { get; set; }
     public int Opacity { get; set; } = 100;
     public int RefreshSeconds { get; set; } = 2;
     public bool AlwaysOnTop { get; set; }

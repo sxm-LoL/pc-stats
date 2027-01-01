@@ -13,6 +13,11 @@ The installed app updates itself: it asks GitHub for a newer release shortly aft
 checks the download and installs it, keeping your settings. Turn off **Update automatically** in Settings to stop this.
 To remove it, use **Settings → Apps → Installed apps**.
 
+## Arrange it
+
+Drag any box to move it; the others slide out of the way. In two columns, right-click a box to switch it
+between full and half width. **Settings → Reset box positions** puts everything back.
+
 ## Settings
 
 Click **Settings**, right-click the window, or right-click the tray icon.
