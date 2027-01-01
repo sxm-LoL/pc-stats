@@ -469,16 +469,19 @@ internal sealed class Dashboard : IDisposable
 
         var middle = area.X + size / 2;
         var big = Sized(size * 0.27f, true);
-        var small = Sized(Math.Max(size * 0.085f, 10), false);
+        // The words stop growing well before the number does.
+        var small = Sized(Math.Clamp(size * 0.075f, 10, 22), false);
+        var note = Sized(Math.Clamp(size * 0.085f, 10, 28), false);
+        var symbol = Sized(Math.Max(size * 0.095f, 10), false);
         var number = value is null ? "–" : $"{value:0}";
         var numberWidth = Width(g, number, big);
-        var unitWidth = Width(g, unit, small);
+        var unitWidth = Width(g, unit, symbol);
         var x = middle - (numberWidth + unitWidth + 3) / 2;
         var y = area.Y + size * 0.31f;
         Text(g, number, big, _theme.Text, x, y);
-        Text(g, unit, small, _theme.Muted, x + numberWidth + 3, y + big.Size * 0.65f);
+        Text(g, unit, symbol, _theme.Muted, x + numberWidth + 3, y + big.Size * 0.65f);
 
-        Centre(g, status, small, status.Length > 0 && reading is not null ? color : _theme.Muted, middle, area.Y + size * 0.64f);
+        Centre(g, status, note, status.Length > 0 && reading is not null ? color : _theme.Muted, middle, area.Y + size * 0.64f);
         Centre(g, label, small, _theme.Muted, middle, area.Y + size * 0.84f);
     }
 
