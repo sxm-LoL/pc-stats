@@ -1,10 +1,10 @@
 # Starts the app, lets it settle, then reports what it (and any child processes) use over 30 seconds.
-param([string]$Exe, [string]$Label)
+param([string]$Exe, [string]$Label, [string]$Arguments)
 function Tree($id) {
     Get-Process -Id $id -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" | ForEach-Object { Tree $_.ProcessId }
 }
-$app = Start-Process $Exe -PassThru
+$app = if ($Arguments) { Start-Process $Exe -ArgumentList $Arguments -PassThru } else { Start-Process $Exe -PassThru }
 Start-Sleep 20
 if ($app.HasExited) { throw "$Label exited early with code $($app.ExitCode)" }
 $before = (Tree $app.Id | Measure-Object -Property CPU -Sum).Sum

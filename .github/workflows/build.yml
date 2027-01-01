@@ -33,7 +33,8 @@ jobs:
           if (Get-ScheduledTask -TaskName "PC Stats" -ErrorAction SilentlyContinue) { exit 1 }
       - name: Check that the window runs, and measure it
         shell: pwsh
-        run: .github/measure.ps1 -Exe dist/PcStats.exe -Label native
+        run: .github/measure.ps1 -Exe dist/PcStats.exe -Label window
+          .github/measure.ps1 -Exe dist/PcStats.exe -Label tray -Arguments '--startup'
       - name: Draw the themes with sample readings
         shell: pwsh
         run: |
@@ -47,10 +48,6 @@ jobs:
         with:
           name: screenshots
           path: shots/
-      # TEMPORARY
-      - shell: pwsh
-        run: |
-          Get-ChildItem shots/*.png | ForEach-Object { "SHOT $($_.BaseName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
       - uses: actions/upload-artifact@v4
         with:
           name: PcStats-windows
