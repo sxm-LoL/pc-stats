@@ -90,3 +90,33 @@ jobs:
       - run: gh release create "v$VERSION" PcStats-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PC Stats $VERSION" --notes "Download PcStats-Setup.exe and run it. Installed copies update themselves."
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Installs the release before this one and checks that it brings itself up to date.
+  update-test:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Let the previous release update itself
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = gh release list --repo $env:GITHUB_REPOSITORY --limit 10 --json tagName --jq '.[].tagName'
+          $previous = $tags | Where-Object { $_ -ne "v$env:VERSION" } | Select-Object -First 1
+          if (-not $previous) { 'No earlier release to update from'; exit 0 }
+          gh release download $previous --repo $env:GITHUB_REPOSITORY --pattern PcStats-Setup.exe
+          $p = Start-Process ./PcStats-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+          if (-not $p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Install failed' }
+          $exe = "$env:ProgramFiles\PC Stats\PcStats.exe"
+          "Installed $previous, waiting for it to update to $env:VERSION"
+          Start-Process $exe -ArgumentList '--tray'
+          foreach ($i in 1..36) {
+            Start-Sleep 5
+            $version = (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.FileVersion
+            if ($version -eq "$env:VERSION.0") { break }
+          }
+          if ($version -ne "$env:VERSION.0") { throw "Still on $version" }
+          Start-Sleep 10
+          if (-not (Get-Process PcStats -ErrorAction SilentlyContinue)) { throw 'The app did not reopen' }
+          "UPDATED $previous -> $version, app running again"
