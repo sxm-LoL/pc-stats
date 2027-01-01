@@ -47,15 +47,10 @@ jobs:
         with:
           name: screenshots
           path: shots/
-      # TEMPORARY: compare with the previous, browser-based version.
-      - uses: actions/checkout@v4
-        with:
-          ref: 5ad2c5aab0bb48539947a9dd5d8ed3a4c31aa6d2
-          path: old
+      # TEMPORARY
       - shell: pwsh
         run: |
-          dotnet publish old/src/PcStats -c Release --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o olddist
-          .github/measure.ps1 -Exe olddist/PcStats.exe -Label browser
+          Get-ChildItem shots/*.png | ForEach-Object { "SHOT $($_.BaseName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
       - uses: actions/upload-artifact@v4
         with:
           name: PcStats-windows
