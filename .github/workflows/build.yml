@@ -13,6 +13,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -49,7 +50,9 @@ jobs:
           Start-Process $exe
           Start-Sleep 10
           $old = (Get-Process PcStats).Id
-          $p = Start-Process setup/PcStats-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE', '/TRAY' -Wait -PassThru
+          $p = Start-Process setup/PcStats-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE', '/TRAY' -PassThru
+          # Not -Wait: that would also wait for the app the installer reopens.
+          if (-not $p.WaitForExit(120000)) { throw 'The installer did not finish' }
           if ($p.ExitCode -ne 0) { exit 1 }
           Start-Sleep 10
           $new = Get-Process PcStats
