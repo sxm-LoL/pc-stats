@@ -2,13 +2,15 @@
 
 A small Windows dashboard for CPU and GPU temperature and usage, RAM usage and drive space.
 
-## Get it
+## Install
 
-1. Open the repository's **Actions** tab, pick the latest successful **Build** run and download `PcStats-windows`.
-2. Unzip it and run `PcStats.exe`. Windows asks for administrator rights, which reading temperatures requires.
+1. Open the repository's **Actions** tab, pick the latest successful **Build** run and download `PcStats-Setup`.
+2. Unzip it and run `PcStats-Setup.exe`. It installs to Program Files and adds a Start menu entry.
 3. If the CPU temperature is blank, install the [PawnIO driver](https://pawnio.eu) and restart the app.
 
-The app is not code-signed, so SmartScreen may warn you: choose **More info → Run anyway**.
+The installer is not code-signed, so SmartScreen may warn you: choose **More info → Run anyway**.
+Running a newer installer updates the app and keeps your settings.
+To remove it, use **Settings → Apps → Installed apps**.
 
 ## Settings
 
@@ -23,21 +25,19 @@ Click **Settings**, right-click the window, or right-click the tray icon.
 
 Nothing is read or drawn while the window is minimised or in the tray.
 
-Before turning on **Run on startup**, put `PcStats.exe` somewhere only administrators can change, such as
-`C:\Program Files\PC Stats`. Windows starts it with administrator rights, so anything able to replace the file
-would get those rights too. If you move the file, turn the option on again.
-
 ## Build it yourself
 
 With the .NET 10 SDK installed:
 
 ```
-dotnet publish src/PcStats -c Release --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
+dotnet publish src/PcStats -c Release --self-contained -o dist
 ```
+
+Then compile `installer/PcStats.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php) to make the installer.
 
 ## Troubleshooting
 
-If a reading is missing or looks wrong, run `PcStats.exe --dump sensors.txt` from an administrator terminal.
+If a reading is missing or looks wrong, run `"C:\Program Files\PC Stats\PcStats.exe" --dump "%USERPROFILE%\sensors.txt"` from an administrator Command Prompt.
 The file lists every sensor the app can see.
 
 Sensor access comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor).
