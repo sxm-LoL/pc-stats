@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC Stats</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0f1115; --card: #181b21; --line: #262a33; --track: #262a33;
+    --text: #efefef; --muted: #9ba1ac;
+    --cpu: #338ced; --gpu: #00a888; --ram: #9887ef; --disk: #338ced;
+    --good: #0aac23; --warn: #f2a600; --bad: #eb6263;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--page); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; padding: 16px; user-select: none; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 420px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; min-width: 0; }
+  .wide { grid-column: 1 / -1; }
+  header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+  h2 { font-size: 15px; font-weight: 600; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); align-self: center; }
+  .name { color: var(--muted); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .label { color: var(--muted); font-size: 12px; }
+  .big { font-size: 40px; font-weight: 600; line-height: 1.15; }
+  .big small { font-size: 18px; font-weight: 400; color: var(--muted); margin-left: 2px; }
+  .bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .4s; }
+  .state { font-size: 12px; margin-top: 6px; min-height: 17px; color: var(--muted); }
+  .state b { font-weight: 400; color: var(--state); margin-right: 5px; }
+  .chart { position: relative; margin-top: 14px; }
+  svg { display: block; width: 100%; height: 72px; overflow: visible; }
+  svg line { stroke: var(--line); }
+  svg path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  svg .cursor { stroke: var(--muted); visibility: hidden; }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .tip { position: absolute; top: 0; transform: translateX(-50%); background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; white-space: nowrap; pointer-events: none; display: none; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .drive + .drive { margin-top: 16px; }
+  .drive .label { font-size: 13px; }
+  .drive .state { min-height: 0; }
+  .hint { grid-column: 1 / -1; border-color: var(--warn); display: none; }
+</style>
+</head>
+<body>
+<main>
+  <section class="hint" id="hint">
+    <b>CPU temperature needs the PawnIO driver.</b>
+    Install it from pawnio.eu, then restart PC Stats.
+  </section>
+
+  <template id="chip">
+    <header><span class="dot"></span><h2></h2><span class="name">Detecting…</span></header>
+    <div class="stats">
+      <div>
+        <div class="label">Usage</div>
+        <div class="big"><span class="load">–</span><small>%</small></div>
+        <div class="bar"><i></i></div>
+        <div class="state"></div>
+      </div>
+      <div>
+        <div class="label">Temperature</div>
+        <div class="big"><span class="temp">–</span><small>°C</small></div>
+        <div class="bar"><i></i></div>
+        <div class="state"></div>
+      </div>
+    </div>
+    <div class="chart">
+      <div class="label">Usage, last 60 seconds</div>
+      <svg viewBox="0 0 59 100" preserveAspectRatio="none" role="img">
+        <line x1="0" x2="59" y1="0" y2="0" vector-effect="non-scaling-stroke"/>
+        <line x1="0" x2="59" y1="50" y2="50" vector-effect="non-scaling-stroke"/>
+        <line x1="0" x2="59" y1="100" y2="100" vector-effect="non-scaling-stroke"/>
+        <path/>
+        <line class="cursor" y1="0" y2="100" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="tip"></div>
+      <div class="axis"><span>60s ago</span><span>0–100%</span><span>now</span></div>
+    </div>
+  </template>
+
+  <section id="cpu" style="--accent: var(--cpu)"></section>
+  <section id="gpu" style="--accent: var(--gpu)"></section>
+
+  <section id="ram" class="wide" style="--accent: var(--ram)">
+    <header><span class="dot"></span><h2>Memory</h2><span class="name" id="ram-detail"></span></header>
+    <div class="big"><span id="ram-pct">–</span><small>%</small></div>
+    <div class="bar"><i id="ram-bar"></i></div>
+  </section>
+
+  <section class="wide" style="--accent: var(--disk)">
+    <header><span class="dot"></span><h2>Storage</h2></header>
+    <div id="drives"></div>
+  </section>
+</main>
+<script>
+const $ = (s, root = document) => root.querySelector(s);
+
+function size(bytes) {
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1000 ? (gb / 1024).toFixed(2) + ' TB' : gb.toFixed(gb < 100 ? 1 : 0) + ' GB';
+}
+
+function makeChip(id, title) {
+  const el = $('#' + id);
+  el.append($('#chip').content.cloneNode(true));
+  $('h2', el).textContent = title;
+  const [loadBar, tempBar] = el.querySelectorAll('.bar i');
+  const state = el.querySelectorAll('.state')[1];
+  const svg = $('svg', el), tip = $('.tip', el), cursor = $('.cursor', el);
+  const history = Array(60).fill(null);
+  let hover = null;
+  svg.setAttribute('aria-label', title + ' usage over the last 60 seconds');
+
+  function drawTip() {
+    const value = hover === null ? null : history[hover];
+    tip.style.display = value === null ? 'none' : 'block';
+    cursor.style.visibility = value === null ? 'hidden' : 'visible';
+    if (value === null) return;
+    cursor.setAttribute('x1', hover);
+    cursor.setAttribute('x2', hover);
+    tip.style.left = (hover / 59 * 100) + '%';
+    tip.textContent = `${Math.round(value)}% · ${59 - hover}s ago`;
+  }
+  svg.addEventListener('pointermove', e => {
+    const box = svg.getBoundingClientRect();
+    hover = Math.max(0, Math.min(59, Math.round((e.clientX - box.left) / box.width * 59)));
+    drawTip();
+  });
+  svg.addEventListener('pointerleave', () => { hover = null; drawTip(); });
+
+  return chip => {
+    $('.name', el).textContent = $('.name', el).title = chip?.name ?? 'Not detected';
+    const load = chip?.load ?? null, temp = chip?.temp ?? null;
+    $('.load', el).textContent = load === null ? '–' : Math.round(load);
+    $('.temp', el).textContent = temp === null ? '–' : Math.round(temp);
+    loadBar.style.width = (load ?? 0) + '%';
+    tempBar.style.width = Math.min(temp ?? 0, 100) + '%';
+
+    const [color, icon, word] =
+      temp === null ? ['var(--muted)', '', 'No reading'] :
+      temp >= 85 ? ['var(--bad)', '▲', 'Hot'] :
+      temp >= 70 ? ['var(--warn)', '◆', 'Warm'] : ['var(--good)', '●', 'Normal'];
+    tempBar.style.background = color;
+    state.style.setProperty('--state', color);
+    state.innerHTML = `<b>${icon}</b>${word}`;
+
+    history.push(load);
+    history.shift();
+    let path = '', pen = 'M';
+    history.forEach((v, x) => {
+      if (v === null) { pen = 'M'; return; }
+      path += `${pen}${x} ${100 - v}`;
+      pen = 'L';
+    });
+    $('path', el).setAttribute('d', path);
+    drawTip();
+  };
+}
+
+const cpu = makeChip('cpu', 'Processor');
+const gpu = makeChip('gpu', 'Graphics');
+
+function update(data) {
+  cpu(data.cpu);
+  gpu(data.gpu);
+  $('#hint').style.display = data.driverMissing && data.cpu?.temp == null ? 'block' : 'none';
+
+  const { usedBytes, totalBytes } = data.memory;
+  const ram = totalBytes ? usedBytes / totalBytes * 100 : 0;
+  $('#ram-pct').textContent = totalBytes ? Math.round(ram) : '–';
+  $('#ram-bar').style.width = ram + '%';
+  $('#ram-detail').textContent = `${size(usedBytes)} of ${size(totalBytes)} used`;
+
+  $('#drives').replaceChildren(...data.drives.map(d => {
+    const pct = d.usedBytes / d.totalBytes * 100;
+    const row = document.createElement('div');
+    row.className = 'drive';
+    row.innerHTML = '<div class="row"><span></span><span class="label"></span></div><div class="bar"><i></i></div><div class="state"></div>';
+    const [name, detail] = row.querySelectorAll('span');
+    name.textContent = d.label ? `${d.name}  ${d.label}` : d.name;
+    detail.textContent = `${size(d.totalBytes - d.usedBytes)} free of ${size(d.totalBytes)} · ${Math.round(pct)}% used`;
+    const bar = $('i', row);
+    bar.style.width = pct + '%';
+    if (pct >= 90) {
+      bar.style.background = 'var(--bad)';
+      $('.state', row).innerHTML = '<b style="color: var(--bad)">▲</b>Almost full';
+    }
+    return row;
+  }));
+}
+
+window.chrome?.webview?.addEventListener('message', e => update(e.data));
+</script>
+</body>
+</html>
