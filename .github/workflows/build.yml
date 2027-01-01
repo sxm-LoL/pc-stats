@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -15,13 +18,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet publish src/PcStats -c Release --self-contained -p:DebugType=none -o dist
+      - run: dotnet publish src/PcStats -c Release --self-contained -p:DebugType=none "-p:Version=${{ env.VERSION }}" -o dist
       - name: Build the installer
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc installer/PcStats.iss
+          & $iscc "/DVersion=$env:VERSION" installer/PcStats.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Install it
         shell: pwsh
@@ -37,6 +40,23 @@ jobs:
         run: |
           .github/measure.ps1 -Exe "$env:ProgramFiles\PC Stats\PcStats.exe" -Label window
           .github/measure.ps1 -Exe "$env:ProgramFiles\PC Stats\PcStats.exe" -Label tray -Arguments '--startup'
+      - name: Update it over a running copy
+        shell: pwsh
+        run: |
+          $exe = "$env:ProgramFiles\PC Stats\PcStats.exe"
+          # Run on startup is switched off in the app; an update must not switch it back on.
+          Start-Process $exe -ArgumentList '--startup', 'off' -Wait
+          Start-Process $exe
+          Start-Sleep 10
+          $old = (Get-Process PcStats).Id
+          $p = Start-Process setup/PcStats-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE', '/TRAY' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+          Start-Sleep 10
+          $new = Get-Process PcStats
+          if ($new.Id -eq $old) { throw 'The old copy is still running' }
+          if (Get-ScheduledTask -TaskName "PC Stats" -ErrorAction SilentlyContinue) { throw 'Update turned startup back on' }
+          Stop-Process -Id $new.Id -Force
+          Start-Process $exe -ArgumentList '--startup', 'on' -Wait
       - name: Uninstall it while it is running
         shell: pwsh
         run: |
@@ -52,3 +72,18 @@ jobs:
         with:
           name: PcStats-Setup
           path: setup/PcStats-Setup.exe
+
+  release:
+    needs: windows
+    # Installed copies update to the newest release, so only the main branch publishes one.
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PcStats-Setup
+      - run: gh release create "v$VERSION" PcStats-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PC Stats $VERSION" --notes "Download PcStats-Setup.exe and run it. Installed copies update themselves."
+        env:
+          GH_TOKEN: ${{ github.token }}

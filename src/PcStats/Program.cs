@@ -35,7 +35,8 @@ internal static class Program
         }
 
         var options = Settings.Load();
-        using var form = new MainForm(options, args.Contains("--startup") && options.StartMinimized);
+        var hidden = args.Contains("--tray") || args.Contains("--startup") && options.StartMinimized;
+        using var form = new MainForm(options, hidden);
         var wait = ThreadPool.RegisterWaitForSingleObject(
             show, (_, _) => form.BeginInvoke(form.Reveal), null, Timeout.Infinite, false);
         Application.Run(form);

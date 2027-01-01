@@ -4,12 +4,13 @@ A small Windows dashboard for CPU and GPU temperature and usage, RAM usage and d
 
 ## Install
 
-1. Open the repository's **Actions** tab, pick the latest successful **Build** run and download `PcStats-Setup`.
-2. Unzip it and run `PcStats-Setup.exe`. It installs to Program Files and adds a Start menu entry.
+1. Download `PcStats-Setup.exe` from the [latest release](https://github.com/sxm-LoL/pc-stats/releases/latest).
+2. Run it. It installs to Program Files and adds a Start menu entry.
 3. If the CPU temperature is blank, install the [PawnIO driver](https://pawnio.eu) and restart the app.
 
 The installer is not code-signed, so SmartScreen may warn you: choose **More info → Run anyway**.
-Running a newer installer updates the app and keeps your settings.
+The installed app updates itself: it asks GitHub for a newer release shortly after starting and once a day,
+checks the download and installs it, keeping your settings. Turn off **Update automatically** in Settings to stop this.
 To remove it, use **Settings → Apps → Installed apps**.
 
 ## Settings

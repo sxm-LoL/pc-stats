@@ -13,6 +13,8 @@ internal sealed class Settings
     public bool MinimizeToTray { get; set; } = true;
     public bool CloseToTray { get; set; }
     public bool StartMinimized { get; set; } = true;
+    public bool AutoUpdate { get; set; } = true;
+    public string? TriedUpdate { get; set; }
     public string? StartupPath { get; set; }
     public int[]? Bounds { get; set; }
 

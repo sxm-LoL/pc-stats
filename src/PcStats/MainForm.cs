@@ -8,6 +8,9 @@ internal sealed class MainForm : Form
     private readonly Settings _settings;
     private readonly Dashboard _dashboard = new();
     private readonly System.Windows.Forms.Timer _timer = new();
+    // First check shortly after launch, then daily. It runs in the tray too.
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 20_000, Enabled = true };
+    private bool _updating;
     private readonly NotifyIcon _tray = new() { Text = "PC Stats" };
     private readonly ContextMenuStrip _menu = new();
     private SensorReader? _reader;
@@ -35,6 +38,11 @@ internal sealed class MainForm : Form
         _menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; };
         _tray.ContextMenuStrip = ContextMenuStrip = _menu;
         _timer.Tick += (_, _) => Poll();
+        _updateTimer.Tick += (_, _) =>
+        {
+            _updateTimer.Interval = (int)TimeSpan.FromDays(1).TotalMilliseconds;
+            if (_settings.AutoUpdate) CheckForUpdate(asked: false);
+        };
         ApplySettings();
     }
 
@@ -50,6 +58,7 @@ internal sealed class MainForm : Form
     {
         _exiting = true;
         _timer.Dispose();
+        _updateTimer.Dispose();
         _tray.Dispose();
         SaveSettings();
         try { _pending?.Wait(TimeSpan.FromSeconds(3)); }
@@ -274,12 +283,50 @@ internal sealed class MainForm : Form
         Toggle("Always on top", _settings.AlwaysOnTop, v => _settings.AlwaysOnTop = v);
 
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add("Exit", null, (_, _) =>
+        if (Updater.Installed)
         {
-            _exiting = true;
-            SaveSettings();
-            Application.Exit();
-        });
+            Toggle("Update automatically", _settings.AutoUpdate, v => _settings.AutoUpdate = v);
+            _menu.Items.Add($"Check for updates (version {Updater.Current})", null, (_, _) => CheckForUpdate(asked: true));
+        }
+        _menu.Items.Add("Exit", null, (_, _) => Quit());
+    }
+
+    private void Quit()
+    {
+        _exiting = true;
+        SaveSettings();
+        Application.Exit();
+    }
+
+    private async void CheckForUpdate(bool asked)
+    {
+        if (_updating || !Updater.Installed) return;
+        _updating = true;
+        try
+        {
+            var update = await Updater.FindAsync();
+            if (_exiting) return;
+            var version = update?.Version.ToString();
+            // An update that did not take is not retried on its own, to avoid a restart loop.
+            if (update is null || !asked && version == _settings.TriedUpdate)
+            {
+                if (asked) MessageBox.Show("You have the latest version.", Text);
+                return;
+            }
+            _settings.TriedUpdate = version;
+            _settings.Save();
+            await Updater.InstallAsync(update, reopenInTray: !Visible || WindowState == FormWindowState.Minimized);
+            Quit();
+        }
+        catch (Exception ex)
+        {
+            // Being offline is normal, so only a check the user asked for reports problems.
+            if (asked && !_exiting) MessageBox.Show("Could not update.\n\n" + ex.Message, Text);
+        }
+        finally
+        {
+            _updating = false;
+        }
     }
 
     private ToolStripMenuItem Submenu(string text)
